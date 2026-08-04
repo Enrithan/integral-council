@@ -1,5 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { parseArgs, run } from '../bin/council.mjs';
 
 test('parseArgs takes the first positional as the question', () => {
@@ -84,4 +87,74 @@ test('no question exits 2 with usage', async () => {
   const { exitCode, text } = await run(parseArgs([]), {});
   assert.equal(exitCode, 2);
   assert.match(text, /usage/i);
+});
+
+test('--context reaches every member, so nobody reasons on less than the others', async () => {
+  const seen = {};
+  const askFactory = (m) => async ({ prompt }) => {
+    seen[m] = prompt;
+    return { text: `${m} spoke`, error: null,
+             usage: { inputTokens: 1, outputTokens: 1 }, latencyMs: 1 };
+  };
+  const file = path.join(os.tmpdir(), `council-ctx-${Date.now()}.md`);
+  await fs.writeFile(file, 'THE PROJECT SHIPS ON FRIDAY.', 'utf8');
+  try {
+    const { exitCode, text } = await run(
+      parseArgs(['Should we cut scope?', '--members', 'claude,gpt',
+        '--chairman', 'claude', '--context', file]),
+      { env: { ANTHROPIC_API_KEY: 'k', OPENAI_API_KEY: 'k' }, askFactory,
+        writeTranscript: async () => '/tmp/x.md' });
+
+    assert.equal(exitCode, 0);
+    for (const m of ['claude', 'gpt']) {
+      assert.match(seen[m], /SHIPS ON FRIDAY/, `${m} must receive the background`);
+      assert.match(seen[m], /Should we cut scope/, `${m} must still receive the question`);
+    }
+    assert.match(text, /context:/, 'the run reports what background it loaded');
+  } finally {
+    await fs.rm(file, { force: true });
+  }
+});
+
+test('the chairman sees the same background as the members, never more', async () => {
+  let chairmanPrompt = '';
+  const askFactory = () => async ({ prompt }) => {
+    if (/You are the chairman/.test(prompt)) chairmanPrompt = prompt;
+    return { text: 'said', error: null, usage: {}, latencyMs: 1 };
+  };
+  const file = path.join(os.tmpdir(), `council-ctx2-${Date.now()}.md`);
+  await fs.writeFile(file, 'BUDGET IS FIXED.', 'utf8');
+  try {
+    await run(parseArgs(['Q', '--members', 'claude', '--context', file]),
+      { env: { ANTHROPIC_API_KEY: 'k' }, askFactory, writeTranscript: async () => '/tmp/x.md' });
+    assert.match(chairmanPrompt, /BUDGET IS FIXED/);
+  } finally {
+    await fs.rm(file, { force: true });
+  }
+});
+
+test('an unreadable --context file stops the run instead of asking on less', async () => {
+  const { exitCode, text } = await run(
+    parseArgs(['Q', '--members', 'claude', '--chairman', 'none',
+      '--context', path.join(os.tmpdir(), 'definitely-not-here.md')]),
+    { env: { ANTHROPIC_API_KEY: 'k' },
+      askFactory: () => async () => ({ text: 'x', error: null, usage: {}, latencyMs: 1 }),
+      writeTranscript: async () => '/tmp/x.md' });
+  assert.equal(exitCode, 2);
+  assert.match(text, /Cannot read --context/);
+});
+
+test('context counts toward the budget, so a huge file cannot slip past a cap', async () => {
+  const file = path.join(os.tmpdir(), `council-ctx3-${Date.now()}.md`);
+  await fs.writeFile(file, 'x'.repeat(400000), 'utf8');
+  try {
+    const { exitCode, text } = await run(
+      parseArgs(['Q', '--members', 'or-claude', '--chairman', 'none',
+        '--context', file, '--max-cost', '0.05']),
+      { env: { OPENROUTER_API_KEY: 'k' }, writeTranscript: async () => '/tmp/x.md' });
+    assert.equal(exitCode, 2);
+    assert.match(text, /Refusing to run/);
+  } finally {
+    await fs.rm(file, { force: true });
+  }
 });

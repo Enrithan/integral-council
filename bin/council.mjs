@@ -25,6 +25,9 @@ const USAGE = `usage: council "question" [options]
   --review           enable anonymized peer review (extra calls)
   --chairman <name>  default: claude; "none" prints the raw opinions unsynthesized,
                      for when you want to chair it yourself
+  --context <path>   prepend a file as background (repeatable). The council
+                     reads no project files on its own, so anything it needs
+                     to know must arrive this way or in the question
   --full             print every section and raw opinion
   --out <path>       transcript destination
   --timeout <ms>     per-call timeout (default 120000)
@@ -40,7 +43,7 @@ export function parseArgs(argv) {
     question: null, members: ['claude', 'gpt', 'gemini'], lensOverride: null,
     noLens: false, review: false, chairman: 'claude', full: false, out: null,
     timeoutMs: 120000, dryRun: false, doctor: false,
-    maxTokens: 4000, maxCost: null, warnCost: null,
+    maxTokens: 4000, maxCost: null, warnCost: null, context: [],
   };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
@@ -52,6 +55,7 @@ export function parseArgs(argv) {
     else if (a === '--chairman') o.chairman = next();
     else if (a === '--full') o.full = true;
     else if (a === '--out') o.out = next();
+    else if (a === '--context') o.context.push(next());
     else if (a === '--timeout') o.timeoutMs = Number(next());
     else if (a === '--max-tokens') o.maxTokens = Number(next());
     else if (a === '--max-cost') o.maxCost = Number(next());
@@ -118,6 +122,27 @@ export async function run(options, deps = {}) {
   if (!options.question) return { text: USAGE, exitCode: 2 };
 
   const started = Date.now();
+  const notices = [];
+
+  // Context is folded into the question itself, before anything else reads it.
+  // Every member, the reviewers and the chairman therefore see exactly the same
+  // background — a chairman that knew more than the members would synthesize
+  // beyond what they said and attribute it to them.
+  let question = options.question;
+  const contextNotes = [];
+  for (const file of options.context || []) {
+    let body;
+    try {
+      body = await fs.readFile(file, 'utf8');
+    } catch (e) {
+      return { text: `Cannot read --context file "${file}": ${e.message}`, exitCode: 2 };
+    }
+    if (!body.trim()) return { text: `--context file "${file}" is empty.`, exitCode: 2 };
+    contextNotes.push(`${path.basename(file)} (~${Math.ceil(body.length / 4)} tokens)`);
+    question = `## Background: ${path.basename(file)}\n\n${body.trim()}\n\n---\n\n${question}`;
+  }
+  if (contextNotes.length) notices.push(`context: ${contextNotes.join(', ')}`);
+
   const defaultLenses = Object.fromEntries(
     Object.entries(members).map(([n, d]) => [n, d.lens]));
   // "none" is a sentinel, not a member: it must never reach key resolution or
@@ -139,11 +164,10 @@ export async function run(options, deps = {}) {
 
   // The budget gate sits above key resolution and every ask: a cap that only
   // reports after the calls have gone out is a receipt, not a cap.
-  const notices = [];
   if (!options.dryRun && (options.maxCost !== null || options.warnCost !== null)) {
     const projected = projectCost({
       members: options.members, chairman: noChairman ? null : options.chairman,
-      question: options.question, maxTokens: options.maxTokens, registry,
+      question, maxTokens: options.maxTokens, registry,
       review: options.review,
     });
     if (options.maxCost !== null && projected > options.maxCost) {
@@ -206,7 +230,7 @@ export async function run(options, deps = {}) {
   }
 
   const opinions = await stage1({
-    question: options.question, members: options.members, lensByMember, askByMember, lensTable,
+    question, members: options.members, lensByMember, askByMember, lensTable,
   });
   let calls = options.members.length;
 
@@ -218,7 +242,7 @@ export async function run(options, deps = {}) {
 
   let reviews = []; let aggregate = [];
   if (options.review) {
-    const r = await stage2({ question: options.question, opinions, askByMember });
+    const r = await stage2({ question, opinions, askByMember });
     reviews = r.reviews; aggregate = r.aggregate;
     calls += survivors.length;
     // A ballot that fails to parse is dropped from the Borda count. Say so —
@@ -234,7 +258,7 @@ export async function run(options, deps = {}) {
   const s3 = noChairman
     ? { report: null, raw: null, error: null, usage: {} }
     : await stage3({
-      question: options.question, opinions,
+      question, opinions,
       chairmanAsk: askByMember[options.chairman], lensByMember,
     });
   if (!noChairman) calls += 1;
@@ -249,7 +273,7 @@ export async function run(options, deps = {}) {
 
   const transcriptPath = await writeTranscript(
     renderTranscript({
-      question: options.question, opinions, reviews, aggregate, report: s3.report,
+      question, opinions, reviews, aggregate, report: s3.report,
       meta: { calls, elapsedMs, cost, models: registry.models },
     }),
     options.out,
