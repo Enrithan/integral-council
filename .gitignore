@@ -1,0 +1,17 @@
+# Agent scratch. .claude/ holds git worktrees — whole nested checkouts of this
+# repo — plus machine-local settings; .superpowers/ holds task briefs and
+# review diffs. One `git add -A` would otherwise commit all of it.
+.claude/
+.superpowers/
+
+# Never belongs in a repo. Keys live in ~/.council/config.env or the
+# environment; this skill deliberately never reads a project .env.
+.env
+*.env
+!config.env.example
+
+# Transcripts contain your questions and the models' answers.
+transcripts/
+
+node_modules/
+.DS_Store
