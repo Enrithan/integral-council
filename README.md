@@ -82,6 +82,31 @@ files are never read**, so running the council inside a repository cannot pick u
 that repository's credentials. Keys are stripped from error output before it
 reaches your terminal or a transcript.
 
+## The standing brief
+
+`~/.council/context.md` is background the council always has — who is asking,
+what the business is, which constraints are real. `.council/context.md` in the
+working directory adds what is specific to that project. Both load
+automatically and are always announced in the output: background you cannot see
+is background you cannot check. `--no-brief` skips them.
+
+This is what lets a bare question work. The members already know the business,
+the way a board does, so you ask the question rather than re-explaining the
+company each time. `--context <path>` adds per-run background on top.
+
+## Two families of lens
+
+**Reasoning stances** — `first-principles`, `contrarian`, `executor`,
+`expansionist`, `outsider` — argue a posture. Good for design and strategy.
+
+**Board roles** — `cfo`, `cto`, `cmo`, `coo`, `counsel` — each answer for one
+function and nothing else, the way an executive team does. Good for commercial
+decisions, where "what does this do to cash" beats "be contrarian":
+
+```bash
+council "ship now or negotiate the contract first?" --lens agy-claude=cfo,agy-gpt=cmo,agy-gemini=cto
+```
+
 ## Adding your own members and lenses
 
 `~/.council/members.json` adds or overrides members without touching code:

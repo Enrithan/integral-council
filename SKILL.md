@@ -27,12 +27,28 @@ reasoning stance, then synthesizes where they conflict.
 node ~/.claude/skills/council/bin/council.mjs "<the question>"
 ```
 
-Pass the question as a single quoted argument. Fold any relevant project context
-into the question text yourself — the skill never reads project files, so anything
-the council needs must be in the question.
+Pass the question as a single quoted argument.
+
+**The council cannot see this conversation.** It knows only the standing brief,
+any `--context` files named, and the question. So before invoking it, write the
+conversation down: the decision actually under discussion, the constraints
+established, what has already been tried and ruled out, and the numbers that
+matter. Fold that into the question, or write it to a scratch file and pass
+`--context <path>` — prefer the file once the background runs past a paragraph.
+
+Skipping this does not produce a short answer. It produces a confident answer to
+a problem the models invented: a run against an empty question returned detailed
+analysis of connection-pool exhaustion and sunk-cost escalation, attributed to
+named advisors, for a decision nobody had described.
+
+Never give background to the chairman alone. Everyone reasons from the same
+material, or the synthesis asserts things the members never said and attributes
+them anyway.
 
 Useful flags:
 
+- `--context <path>` — background file, repeatable
+- `--no-brief` — ignore the standing brief for a clean-room answer
 - `--review` — add anonymized peer review (extra calls, weaker signal)
 - `--full` — print every section and every raw opinion
 - `--members claude,gpt` — run a smaller or different council
@@ -40,6 +56,30 @@ Useful flags:
 - `--no-lens` — unstyled members, to check a suspicious result
 - `--dry-run` — canned answers, no network, no cost
 - `--doctor` — verify keys and list available models
+
+## The standing brief
+
+`~/.council/context.md` is background the council always has — who is asking,
+what the business is, what constraints are real. `.council/context.md` in the
+working directory adds whatever is specific to that project. Both load
+automatically and are always announced in the output, because background you
+cannot see is background you cannot check.
+
+This is what lets a bare one-line question work: the members already know the
+business, the way a board does.
+
+## Two families of lens
+
+**Reasoning stances** — `first-principles`, `contrarian`, `executor`,
+`expansionist`, `outsider` — argue a posture, and suit design and strategy.
+
+**Board roles** — `cfo`, `cto`, `cmo`, `coo`, `counsel` — each answer for one
+function and nothing else, the way a real executive team does. Use these for
+commercial decisions, where "what does this do to cash" beats "be contrarian":
+
+```bash
+--lens agy-claude=cfo,agy-gpt=cmo,agy-gemini=cto
+```
 
 ## Adding your own members and lenses
 

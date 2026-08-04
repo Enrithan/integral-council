@@ -4,11 +4,32 @@ import { LENSES, DEFAULT_LENS_BY_MEMBER, parseLensMap, assignLenses, UnknownLens
   from '../lib/lenses.mjs';
 
 test('every lens has a label and a non-trivial system prompt', () => {
-  const keys = ['first-principles', 'contrarian', 'executor', 'expansionist', 'outsider'];
-  assert.deepEqual(Object.keys(LENSES).sort(), [...keys].sort());
-  for (const k of keys) {
+  const stances = ['first-principles', 'contrarian', 'executor', 'expansionist', 'outsider'];
+  const board = ['cfo', 'cto', 'cmo', 'coo', 'counsel'];
+  assert.deepEqual(Object.keys(LENSES).sort(), [...stances, ...board].sort());
+  for (const k of Object.keys(LENSES)) {
     assert.ok(LENSES[k].label.length > 0, `${k} needs a label`);
     assert.ok(LENSES[k].system.length > 80, `${k} system prompt too short to steer a model`);
+  }
+});
+
+test('a board role owns one function and is told to stay in it', () => {
+  // A CFO that also opines on positioning is just another generalist, and the
+  // point of a board is that each seat answers for something different.
+  for (const role of ['cfo', 'cto', 'cmo', 'coo', 'counsel']) {
+    assert.match(LENSES[role].system, /Answer only for/,
+      `${role} must be scoped to its own function`);
+  }
+  assert.match(LENSES.cfo.system, /margin|cash|unit economics/i);
+  assert.match(LENSES.cto.system, /feasibilit|maintain|debt/i);
+  assert.match(LENSES.cmo.system, /demand|customer|positioning/i);
+  assert.match(LENSES.coo.system, /capacity|deliver|process/i);
+  assert.match(LENSES.counsel.system, /liabilit|contract|regulat/i);
+});
+
+test('board roles still argue their corner rather than summarizing both sides', () => {
+  for (const role of ['cfo', 'cto', 'cmo', 'coo', 'counsel']) {
+    assert.match(LENSES[role].system, /Do not hedge toward balance/, `${role} must commit`);
   }
 });
 

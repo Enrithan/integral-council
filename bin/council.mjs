@@ -28,6 +28,7 @@ const USAGE = `usage: council "question" [options]
   --context <path>   prepend a file as background (repeatable). The council
                      reads no project files on its own, so anything it needs
                      to know must arrive this way or in the question
+  --no-brief         skip the standing briefs, for a clean-room answer
   --full             print every section and raw opinion
   --out <path>       transcript destination
   --timeout <ms>     per-call timeout (default 120000)
@@ -43,7 +44,7 @@ export function parseArgs(argv) {
     question: null, members: ['claude', 'gpt', 'gemini'], lensOverride: null,
     noLens: false, review: false, chairman: 'claude', full: false, out: null,
     timeoutMs: 120000, dryRun: false, doctor: false,
-    maxTokens: 4000, maxCost: null, warnCost: null, context: [],
+    maxTokens: 4000, maxCost: null, warnCost: null, context: [], noBrief: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
@@ -56,6 +57,7 @@ export function parseArgs(argv) {
     else if (a === '--full') o.full = true;
     else if (a === '--out') o.out = next();
     else if (a === '--context') o.context.push(next());
+    else if (a === '--no-brief') o.noBrief = true;
     else if (a === '--timeout') o.timeoutMs = Number(next());
     else if (a === '--max-tokens') o.maxTokens = Number(next());
     else if (a === '--max-cost') o.maxCost = Number(next());
@@ -77,6 +79,24 @@ async function defaultWriteTranscript(body, outPath) {
   return target;
 }
 
+/**
+ * Standing briefs: the background the council always has. The global one holds
+ * the business; the project one holds whatever is specific to the directory you
+ * are standing in. Both are opt-in by existing — nothing is scanned or guessed.
+ */
+async function loadBriefs(cwd = process.cwd()) {
+  const candidates = [
+    { label: 'global brief', file: path.join(councilHome(), 'context.md') },
+    { label: 'project brief', file: path.join(cwd, '.council', 'context.md') },
+  ];
+  const found = [];
+  for (const { label, file } of candidates) {
+    const body = await fs.readFile(file, 'utf8').catch(() => null);
+    if (body && body.trim()) found.push({ label, body });
+  }
+  return found;
+}
+
 async function loadJson(name) {
   try {
     return JSON.parse(await fs.readFile(path.join(councilHome(), name), 'utf8'));
@@ -96,6 +116,7 @@ export async function run(options, deps = {}) {
     askFactory = null,
     writeTranscript = defaultWriteTranscript,
     membersFile = null,
+    briefs = null,
   } = deps;
 
   const configFileText = configText ?? await fs.readFile(
@@ -128,8 +149,22 @@ export async function run(options, deps = {}) {
   // Every member, the reviewers and the chairman therefore see exactly the same
   // background — a chairman that knew more than the members would synthesize
   // beyond what they said and attribute it to them.
-  let question = options.question;
+  // Blocks are collected in reading order and joined once, so the standing
+  // brief frames the per-run context rather than the other way round.
+  const blocks = [];
   const contextNotes = [];
+  const addBlock = (heading, label, body) => {
+    contextNotes.push(`${label} (~${Math.ceil(body.length / 4)} tokens)`);
+    blocks.push(`## ${heading}: ${label}\n\n${body.trim()}`);
+  };
+
+  // A standing brief is how the board already knows the business. It loads
+  // automatically but is always announced: background the council reasons from
+  // must never be invisible, or you cannot tell whether a claim came from your
+  // brief or from the model inventing one.
+  const briefSources = options.noBrief ? [] : (briefs ?? await loadBriefs());
+  for (const b of briefSources) addBlock('Standing brief', b.label, b.body);
+
   for (const file of options.context || []) {
     let body;
     try {
@@ -138,9 +173,12 @@ export async function run(options, deps = {}) {
       return { text: `Cannot read --context file "${file}": ${e.message}`, exitCode: 2 };
     }
     if (!body.trim()) return { text: `--context file "${file}" is empty.`, exitCode: 2 };
-    contextNotes.push(`${path.basename(file)} (~${Math.ceil(body.length / 4)} tokens)`);
-    question = `## Background: ${path.basename(file)}\n\n${body.trim()}\n\n---\n\n${question}`;
+    addBlock('Background', path.basename(file), body);
   }
+
+  const question = blocks.length
+    ? `${blocks.join('\n\n---\n\n')}\n\n---\n\n${options.question}`
+    : options.question;
   if (contextNotes.length) notices.push(`context: ${contextNotes.join(', ')}`);
 
   const defaultLenses = Object.fromEntries(

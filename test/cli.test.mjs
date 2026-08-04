@@ -158,3 +158,61 @@ test('context counts toward the budget, so a huge file cannot slip past a cap', 
     await fs.rm(file, { force: true });
   }
 });
+
+test('a standing brief reaches every member without being passed each run', async () => {
+  const seen = {};
+  const askFactory = (m) => async ({ prompt }) => {
+    seen[m] = prompt;
+    return { text: `${m} spoke`, error: null, usage: {}, latencyMs: 1 };
+  };
+  const { exitCode, text } = await run(
+    parseArgs(['Should we raise prices?', '--members', 'claude,gpt', '--chairman', 'none']),
+    {
+      env: { ANTHROPIC_API_KEY: 'k', OPENAI_API_KEY: 'k' },
+      briefs: [{ label: 'global brief', body: 'WE SELL HANDMADE JEWELRY IN COLOMBIA.' }],
+      askFactory, writeTranscript: async () => '/tmp/x.md',
+    });
+  assert.equal(exitCode, 0);
+  for (const m of ['claude', 'gpt']) {
+    assert.match(seen[m], /HANDMADE JEWELRY/, `${m} must already know the business`);
+  }
+  assert.match(text, /global brief/, 'a loaded brief must be announced, never silent');
+});
+
+test('--no-brief gives a clean-room answer', async () => {
+  let seen = '';
+  const askFactory = () => async ({ prompt }) => {
+    seen = prompt;
+    return { text: 'spoke', error: null, usage: {}, latencyMs: 1 };
+  };
+  await run(
+    parseArgs(['Q', '--members', 'claude', '--chairman', 'none', '--no-brief']),
+    {
+      env: { ANTHROPIC_API_KEY: 'k' },
+      briefs: [{ label: 'global brief', body: 'SECRET BACKGROUND' }],
+      askFactory, writeTranscript: async () => '/tmp/x.md',
+    });
+  assert.ok(!seen.includes('SECRET BACKGROUND'));
+});
+
+test('briefs come before per-run context, broadest background first', async () => {
+  let seen = '';
+  const askFactory = () => async ({ prompt }) => {
+    seen = prompt;
+    return { text: 'spoke', error: null, usage: {}, latencyMs: 1 };
+  };
+  const file = path.join(os.tmpdir(), `council-order-${Date.now()}.md`);
+  await fs.writeFile(file, 'NARROW DETAIL', 'utf8');
+  try {
+    await run(parseArgs(['Q', '--members', 'claude', '--chairman', 'none', '--context', file]),
+      {
+        env: { ANTHROPIC_API_KEY: 'k' },
+        briefs: [{ label: 'global brief', body: 'BROAD BUSINESS' }],
+        askFactory, writeTranscript: async () => '/tmp/x.md',
+      });
+    assert.ok(seen.indexOf('BROAD BUSINESS') < seen.indexOf('NARROW DETAIL'),
+      'the standing brief frames the specific context, not the other way round');
+  } finally {
+    await fs.rm(file, { force: true });
+  }
+});
